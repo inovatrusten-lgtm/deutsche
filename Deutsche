@@ -1,0 +1,564 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { 
+  Lock, Eye, EyeOff, ChevronRight, Send, 
+  MessageCircle, LayoutDashboard, ShieldCheck, 
+  X, AlertTriangle, Globe, Landmark, 
+  Plane, ShoppingBag, Home, Gift, Zap, ArrowUpRight, 
+  Briefcase, Coffee, Activity, UserPlus, Download, Printer, CheckCircle2
+} from 'lucide-react';
+
+const apiKey = ""; // Environment-provided key
+
+const INTERNATIONAL_BANKS = [
+  "JPMorgan Chase", "HSBC Holdings", "Bank of America", "BNP Paribas", "Mitsubishi UFJ Financial",
+  "Barclays", "UBS Group", "Goldman Sachs", "Standard Chartered", "Citigroup",
+  "Wells Fargo", "Morgan Stanley", "Société Générale", "Credit Suisse", "Deutsche Bank AG",
+  "Santander", "BBVA", "UniCredit", "ING Group", "Royal Bank of Canada",
+  "Toronto-Dominion Bank", "Scotiabank", "Commonwealth Bank", "ANZ Bank", "Westpac",
+  "National Australia Bank", "DBS Bank", "OCBC Bank", "United Overseas Bank", "Bank of China",
+  "ICBC", "China Construction Bank", "Agricultural Bank of China", "Sumitomo Mitsui", "Mizuho Financial",
+  "Lloyds Banking Group", "NatWest Group", "Intesa Sanpaolo", "Nordea Bank", "Danske Bank",
+  "Skandinaviska Enskilda Banken", "Svenska Handelsbanken", "DNB Bank", "Rabobank", "ABN AMRO",
+  "Erste Group", "Raiffeisen Bank", "Commerzbank", "PNC Financial Services", "Capital One"
+].sort();
+
+const generateOneYearHistory = () => {
+  const history = [];
+  const vendors = [
+    { name: "Global Jet Charter", icon: Plane, cat: "Travel" },
+    { name: "The Dorchester London", icon: Home, cat: "Living" },
+    { name: "Apple Inc. Payout", icon: ShoppingBag, cat: "Investment" },
+    { name: "Luxury Auto Lease", icon: Zap, cat: "Transport" },
+    { name: "Starbucks Reserve", icon: Coffee, cat: "Dining" },
+    { name: "Vanguard Dividend", icon: Gift, cat: "Income" },
+    { name: "Savile Row Tailors", icon: Briefcase, cat: "Retail" }
+  ];
+  const today = new Date();
+  for (let i = 0; i < 52; i++) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - (i * 7));
+    const vendor = vendors[i % vendors.length];
+    const isIncome = vendor.cat === "Income" || vendor.cat === "Investment";
+    history.push({
+      id: `TX-${100000 + i}`,
+      name: vendor.name,
+      amount: isIncome ? (Math.random() * 5000 + 2000) : -(Math.random() * 3000 + 500),
+      icon: vendor.icon,
+      date: d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+      category: vendor.cat,
+      ref: `DB-REF-${Math.random().toString(36).toUpperCase().substring(2, 10)}`
+    });
+  }
+  return history;
+};
+
+const App = () => {
+  // Navigation & Auth
+  const [view, setView] = useState('login'); 
+  const [userProfile, setUserProfile] = useState({ firstName: 'GERARD', lastName: 'BUTLER', username: 'user123', password: 'password' });
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [adminPanelOpen, setAdminPanelOpen] = useState(false);
+  const [authInput, setAuthInput] = useState({ username: '', password: '' });
+  const [regInput, setRegInput] = useState({ firstName: '', lastName: '', username: '', password: '' });
+  
+  // Financial State
+  const [balance, setBalance] = useState(146000.00);
+  const [isLocked, setIsLocked] = useState(false);
+  const [transfersCount, setTransfersCount] = useState(0);
+  const [transactions, setTransactions] = useState(useMemo(() => generateOneYearHistory(), []));
+  const [showComplianceRibbon, setShowComplianceRibbon] = useState(true);
+  
+  // UI State
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [showBalance, setShowBalance] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
+  const [transferStep, setTransferStep] = useState('input'); 
+  const [formData, setFormData] = useState({ bank: '', iban: '', amount: '', recipient: '', txRef: '', date: '', branch: '', clearingCode: '' });
+  const [notification, setNotification] = useState(null);
+  const [showFullHistory, setShowFullHistory] = useState(false);
+  
+  // Messaging
+  const [messages, setMessages] = useState([{ id: 1, text: "Welcome to Deutsche Bank Priority Wealth Support. How may we assist with your capital today?", sender: 'system' }]);
+  const [chatInput, setChatInput] = useState('');
+  
+  const chatEndRef = useRef(null);
+  const adminClickCounter = useRef(0);
+
+  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+
+  const notify = (message, type = 'error') => {
+    setNotification({ message, type });
+    setTimeout(() => setNotification(null), 4000);
+  };
+
+  const handleAdminClick = () => {
+    if (!isAdminUser) return;
+    adminClickCounter.current += 1;
+    if (adminClickCounter.current >= 3) {
+      setAdminPanelOpen(true);
+      adminClickCounter.current = 0;
+    }
+  };
+
+  // FETCH REAL DATA USING GEMINI
+  const callGeminiForRecipient = async (bank, iban) => {
+    const prompt = `Act as a global bank ledger lookup. Given the bank name "${bank}" and account/IBAN "${iban}", generate a realistic "Holder Name", a "Branch Location" for that specific bank, and a "Clearing Code". Return ONLY a JSON object with keys: name, branch, clearingCode.`;
+    
+    try {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+      });
+      const data = await response.json();
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      return JSON.parse(text.replace(/```json|```/g, '').trim());
+    } catch (err) {
+      // Robust fallback if API fails
+      return { name: "International Trustee Ltd", branch: "Global HQ", clearingCode: "SWIFT-INTL" };
+    }
+  };
+
+  const handleLogin = (e) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setTimeout(() => {
+      setIsLoading(false);
+      if (authInput.username === 'admin' && authInput.password === 'admin123') {
+        setIsAdminUser(true);
+        setView('dashboard');
+      } else if (authInput.username === userProfile.username && authInput.password === userProfile.password) {
+        setIsAdminUser(false);
+        setView('dashboard');
+      } else {
+        notify("Authorization failed: Identifier unknown.");
+      }
+    }, 1000);
+  };
+
+  const initiateTransferProcess = async () => {
+    if (!formData.bank || !formData.iban || !formData.amount) {
+      notify("Please provide full settlement details.");
+      return;
+    }
+    setIsLoading(true);
+    const realData = await callGeminiForRecipient(formData.bank, formData.iban);
+    setFormData(prev => ({ 
+      ...prev, 
+      recipient: realData.name,
+      branch: realData.branch,
+      clearingCode: realData.clearingCode,
+      txRef: `TXN-${Math.random().toString(36).toUpperCase().substring(2, 10)}`,
+      date: new Date().toLocaleString('en-GB', { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    }));
+    setTransferStep('confirm');
+    setIsLoading(false);
+  };
+
+  const confirmTransfer = () => {
+    // Second transfer logic
+    if (isLocked || transfersCount >= 1) {
+      setIsLoading(true);
+      setTimeout(() => {
+        setIsLoading(false);
+        setTransferStep('blocked');
+        setIsLocked(true);
+        notify("Transaction flagged for compliance review.");
+      }, 1500);
+      return;
+    }
+    
+    setIsLoading(true);
+    setTimeout(() => {
+      const newTx = {
+        id: formData.txRef,
+        name: formData.recipient,
+        amount: -parseFloat(formData.amount),
+        icon: ArrowUpRight,
+        date: "Today",
+        category: "External Transfer",
+        ref: formData.txRef
+      };
+      setBalance(prev => prev - parseFloat(formData.amount));
+      setTransactions([newTx, ...transactions]);
+      setTransfersCount(prev => prev + 1);
+      setIsLoading(false);
+      setTransferStep('success');
+    }, 2000);
+  };
+
+  return (
+    <div className="max-w-md mx-auto h-screen bg-[#F9FBFF] flex flex-col font-sans overflow-hidden relative border-x border-slate-200 shadow-2xl">
+      {/* Dynamic Notifications */}
+      {notification && (
+        <div className={`fixed top-6 left-1/2 -translate-x-1/2 w-[90%] max-w-sm p-4 rounded-3xl shadow-2xl z-[3000] border-l-4 flex items-start gap-4 animate-in slide-in-from-top backdrop-blur-xl ${
+          notification.type === 'error' ? 'bg-white/95 border-red-500' : 'bg-white/95 border-green-500'
+        }`}>
+          {notification.type === 'error' ? <AlertTriangle className="text-red-500 shrink-0" size={20} /> : <CheckCircle2 className="text-green-500 shrink-0" size={20} />}
+          <p className="text-[11px] font-black leading-tight mt-0.5 text-slate-800">{notification.message}</p>
+          <button onClick={() => setNotification(null)} className="ml-auto text-slate-400"><X size={16} /></button>
+        </div>
+      )}
+
+      {view === 'login' ? (
+        <div className="flex-1 px-8 pt-24 flex flex-col">
+          <div className="flex items-center gap-3 mb-12">
+            <div className="w-12 h-12 bg-[#0018A8] rounded-2xl flex items-center justify-center">
+              <div className="w-6 h-6 border-2 border-white rotate-45"></div>
+            </div>
+            <div>
+              <span className="font-black text-2xl tracking-tight text-[#0018A8]">DEUTSCHE</span>
+              <span className="block text-[8px] font-bold text-slate-400 tracking-[0.4em] uppercase">Private Wealth Node</span>
+            </div>
+          </div>
+          <h2 className="text-4xl font-light text-slate-900 mb-2">Welcome</h2>
+          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-10">Secured Biometric Authorization</p>
+          
+          <form onSubmit={handleLogin} className="space-y-6">
+            <div className="bg-white p-7 rounded-[2.5rem] shadow-xl border border-slate-100 space-y-5">
+              <div className="space-y-1">
+                <label className="text-[8px] font-black text-slate-400 uppercase tracking-widest ml-1">Client ID</label>
+                <input 
+                  onChange={e => setAuthInput({...authInput, username: e.target.value})} 
+                  className="w-full outline-none font-bold text-slate-800 p-1 border-b border-slate-100" 
+                  placeholder="Enter Username" 
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[8px] font-black text-slate-400 uppercase tracking-widest ml-1">Security Key</label>
+                <input 
+                  type="password"
+                  onChange={e => setAuthInput({...authInput, password: e.target.value})} 
+                  className="w-full outline-none font-bold text-slate-800 p-1 border-b border-slate-100" 
+                  placeholder="••••••••" 
+                />
+              </div>
+            </div>
+            <button className="w-full bg-[#0018A8] text-white py-6 rounded-[2.5rem] font-black text-sm shadow-2xl flex items-center justify-center gap-3 hover:bg-blue-900 transition-colors">
+              {isLoading ? 'ESTABLISHING HANDSHAKE...' : 'AUTHORIZE ACCESS'} <ChevronRight size={18}/>
+            </button>
+            <button type="button" onClick={() => setView('signup')} className="w-full text-center text-[10px] font-black text-slate-400 uppercase tracking-widest py-2">Onboard New Client</button>
+          </form>
+          <div className="mt-auto pb-10 flex justify-center">
+            <ShieldCheck size={20} className="text-slate-200" />
+          </div>
+        </div>
+      ) : view === 'signup' ? (
+        <div className="flex-1 px-8 pt-24">
+          <h2 className="text-4xl font-light mb-8">Client Onboarding</h2>
+          <form onSubmit={(e) => {
+            e.preventDefault();
+            setUserProfile({ ...regInput, firstName: regInput.firstName.toUpperCase(), lastName: regInput.lastName.toUpperCase() });
+            setView('login');
+            notify("Client profile indexed.", "success");
+          }} className="space-y-6">
+            <div className="bg-white p-8 rounded-[2.5rem] shadow-xl border border-slate-100 space-y-4">
+              <input onChange={e => setRegInput({...regInput, firstName: e.target.value})} className="w-full outline-none font-bold text-sm bg-slate-50 p-4 rounded-2xl" placeholder="Legal First Name" />
+              <input onChange={e => setRegInput({...regInput, lastName: e.target.value})} className="w-full outline-none font-bold text-sm bg-slate-50 p-4 rounded-2xl" placeholder="Legal Last Name" />
+              <input onChange={e => setRegInput({...regInput, username: e.target.value})} className="w-full outline-none font-bold text-sm bg-slate-50 p-4 rounded-2xl" placeholder="Client Identifier" />
+              <input type="password" onChange={e => setRegInput({...regInput, password: e.target.value})} className="w-full outline-none font-bold text-sm bg-slate-50 p-4 rounded-2xl" placeholder="Master Key" />
+            </div>
+            <button className="w-full bg-[#0018A8] text-white py-6 rounded-[2.5rem] font-black text-sm shadow-2xl">GENERATE NODE</button>
+            <button type="button" onClick={() => setView('login')} className="w-full text-center text-[10px] font-black text-slate-400 uppercase tracking-widest mt-4">Return</button>
+          </form>
+        </div>
+      ) : (
+        <>
+          {/* SECURE HEADER */}
+          <header className="bg-white/80 backdrop-blur-md px-6 py-6 flex justify-between items-center z-[100] border-b border-slate-100">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 bg-[#0018A8] rounded-xl flex items-center justify-center">
+                <div className="w-4 h-4 border-2 border-white rotate-45"></div>
+              </div>
+              <div>
+                <span 
+                  onClick={handleAdminClick} 
+                  className="block text-[7px] font-black text-slate-400 uppercase tracking-widest cursor-default select-none"
+                >
+                  SECURE PRIVATE NODE
+                </span>
+                <span className="block font-black text-xs text-slate-900">{userProfile.firstName} {userProfile.lastName}</span>
+              </div>
+            </div>
+            <button onClick={() => setView('login')} className="p-2.5 bg-slate-100 rounded-xl text-slate-500 hover:bg-slate-200 transition-colors">
+              <Lock size={16}/>
+            </button>
+          </header>
+
+          {/* COMPLIANCE RIBBON */}
+          {showComplianceRibbon && (
+            <div className="bg-[#0018A8] text-[8px] font-black text-white py-2 px-6 flex justify-between items-center tracking-widest uppercase">
+              <span>Account Review Status: Verified Active</span>
+              <span className="opacity-50">KYC-2026-OK</span>
+            </div>
+          )}
+
+          {/* HIDDEN ADMIN OVERRIDE */}
+          {adminPanelOpen && (
+            <div className="absolute inset-x-4 top-24 bg-slate-900 text-white rounded-[3rem] p-8 z-[500] border border-white/10 shadow-3xl animate-in zoom-in">
+              <div className="flex justify-between items-center mb-6">
+                <div className="flex items-center gap-2">
+                  <Activity size={14} className="text-blue-400" />
+                  <h3 className="text-[10px] font-black uppercase tracking-widest">Administrative Control</h3>
+                </div>
+                <button onClick={() => setAdminPanelOpen(false)}><X size={16}/></button>
+              </div>
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-2">
+                  <input value={userProfile.firstName} onChange={e => setUserProfile({...userProfile, firstName: e.target.value.toUpperCase()})} className="bg-white/10 p-4 rounded-2xl text-xs font-bold outline-none" placeholder="First Name" />
+                  <input value={userProfile.lastName} onChange={e => setUserProfile({...userProfile, lastName: e.target.value.toUpperCase()})} className="bg-white/10 p-4 rounded-2xl text-xs font-bold outline-none" placeholder="Last Name" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[8px] font-bold text-slate-400 ml-2">OVERRIDE BALANCE (€)</label>
+                  <input type="number" value={balance} onChange={e => setBalance(parseFloat(e.target.value))} className="w-full bg-white/10 p-4 rounded-2xl text-xs font-bold outline-none" placeholder="Balance" />
+                </div>
+                <div className="flex flex-col gap-3">
+                  <button onClick={() => { setIsLocked(!isLocked); notify("Compliance Lock Toggled", "success"); }} className={`p-4 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-colors ${isLocked ? 'bg-emerald-600' : 'bg-red-600'}`}>
+                    {isLocked ? 'Unlock Transfer Permissions' : 'Simulate Compliance Lock'}
+                  </button>
+                  <button onClick={() => { setTransfersCount(0); setIsLocked(false); notify("Session State Reset", "success"); }} className="p-4 bg-blue-600 rounded-2xl text-[10px] font-black uppercase tracking-widest">Reset Transfer Counters</button>
+                  <button onClick={() => setShowComplianceRibbon(!showComplianceRibbon)} className="p-4 bg-slate-700 rounded-2xl text-[10px] font-black uppercase tracking-widest">Toggle Status Ribbon</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <main className="flex-1 overflow-y-auto pb-44 px-6 pt-6">
+            {activeTab === 'dashboard' && (
+              <div className="space-y-8 animate-in slide-in-from-bottom-4">
+                {/* Balance Card */}
+                <div className="relative p-10 bg-[#0018A8] rounded-[3.5rem] text-white shadow-2xl overflow-hidden group">
+                  <div className="absolute top-0 right-0 p-8 opacity-10 group-hover:opacity-20 transition-opacity">
+                    <div className="w-32 h-32 border-[20px] border-white rotate-45"></div>
+                  </div>
+                  <div className="relative z-10">
+                    <div className="flex justify-between items-start mb-10">
+                      <div className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full backdrop-blur-md">
+                        <ShieldCheck size={12} className="text-emerald-400" />
+                        <span className="text-[8px] font-black uppercase tracking-widest">Platinum Capital</span>
+                      </div>
+                      <button onClick={() => setShowBalance(!showBalance)} className="hover:scale-110 transition-transform">{showBalance ? <Eye size={18}/> : <EyeOff size={18}/>}</button>
+                    </div>
+                    <div className="flex items-baseline gap-2 mb-2">
+                      <span className="text-2xl font-light opacity-50">€</span>
+                      <span className="text-5xl font-black tracking-tighter tabular-nums">{showBalance ? balance.toLocaleString('de-DE', { minimumFractionDigits: 2 }) : '••••••••'}</span>
+                    </div>
+                    <p className="text-[10px] font-bold text-blue-300/60 tracking-wider">AVAILABLE LIQUIDITY</p>
+                  </div>
+                </div>
+
+                {/* Ledger Section */}
+                <div className="space-y-4">
+                  <div className="flex justify-between items-center px-2">
+                    <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Transaction Ledger</h3>
+                    <button onClick={() => setShowFullHistory(!showFullHistory)} className="text-[10px] font-black text-[#0018A8] uppercase tracking-widest border-b-2 border-blue-50">{showFullHistory ? 'Collapse' : 'Show All'}</button>
+                  </div>
+                  <div className="space-y-3">
+                    {(showFullHistory ? transactions : transactions.slice(0, 4)).map((tx) => (
+                      <div key={tx.id} className="bg-white p-5 rounded-[2.5rem] flex justify-between items-center border border-slate-50 shadow-sm hover:shadow-md transition-all group">
+                        <div className="flex items-center gap-4">
+                          <div className="w-11 h-11 bg-slate-50 group-hover:bg-blue-50 rounded-2xl flex items-center justify-center text-slate-400 group-hover:text-[#0018A8] transition-colors"><tx.icon size={18}/></div>
+                          <div>
+                            <p className="font-black text-xs text-slate-900 uppercase tracking-tight">{tx.name}</p>
+                            <p className="text-[8px] font-bold text-slate-400 uppercase mt-0.5 tracking-tighter">{tx.date} • {tx.category}</p>
+                          </div>
+                        </div>
+                        <span className={`font-black text-sm tracking-tight ${tx.amount > 0 ? 'text-emerald-600' : 'text-slate-900'}`}>
+                          {tx.amount > 0 ? '+' : ''}{tx.amount.toLocaleString('de-DE', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'transfer' && (
+              <div className="animate-in slide-in-from-right-4 duration-500 pb-10">
+                {transferStep === 'input' && (
+                  <div className="space-y-6">
+                    <h2 className="text-3xl font-light tracking-tighter text-slate-900">Settlement</h2>
+                    <div className="bg-white p-8 rounded-[3.5rem] shadow-xl space-y-8 border border-slate-50">
+                      <div className="space-y-2">
+                        <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-2">Target Institution</label>
+                        <select className="w-full bg-slate-50 p-5 rounded-3xl font-bold text-xs appearance-none border-none outline-none focus:ring-2 focus:ring-blue-100" onChange={e => setFormData({...formData, bank: e.target.value})}>
+                          <option value="">Select Global Bank...</option>
+                          {INTERNATIONAL_BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+                        </select>
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-2">IBAN / Account ID</label>
+                        <input onChange={e => setFormData({...formData, iban: e.target.value})} className="w-full bg-slate-50 p-5 rounded-3xl font-bold text-xs uppercase outline-none focus:ring-2 focus:ring-blue-100" placeholder="DE00 0000 0000 0000" />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-2">Settlement Amount (€)</label>
+                        <input type="number" onChange={e => setFormData({...formData, amount: e.target.value})} className="w-full text-4xl font-black py-4 outline-none border-b-2 border-slate-100 bg-transparent" placeholder="0.00" />
+                      </div>
+                    </div>
+                    <button onClick={initiateTransferProcess} className="w-full bg-[#0018A8] text-white py-6 rounded-[2.5rem] font-black text-sm shadow-2xl flex items-center justify-center gap-3 active:scale-[0.98] transition-all">
+                      {isLoading ? <div className="w-5 h-5 border-2 border-white/30 border-t-white animate-spin rounded-full"></div> : 'INITIALIZE VALIDATION'}
+                    </button>
+                  </div>
+                )}
+
+                {transferStep === 'confirm' && (
+                  <div className="text-center animate-in zoom-in">
+                    <h2 className="text-3xl font-light mb-6 tracking-tighter">Verification</h2>
+                    <div className="bg-white p-10 rounded-[3.5rem] shadow-2xl mb-8 border border-slate-50">
+                      <div className="w-20 h-20 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-6"><Landmark size={32}/></div>
+                      <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">Authenticated Recipient</span>
+                      <h3 className="text-2xl font-black text-slate-900 mb-8 uppercase tracking-tight leading-tight">{formData.recipient}</h3>
+                      <div className="grid grid-cols-2 gap-4 border-t border-b border-slate-50 py-7 mb-10 text-left">
+                         <div className="space-y-1">
+                           <span className="text-[7px] font-bold text-slate-400 uppercase">Bank Node</span>
+                           <p className="text-[10px] font-black uppercase truncate text-slate-800">{formData.bank}</p>
+                         </div>
+                         <div className="space-y-1">
+                           <span className="text-[7px] font-bold text-slate-400 uppercase">Clearing Code</span>
+                           <p className="text-[10px] font-black uppercase text-slate-800">{formData.clearingCode}</p>
+                         </div>
+                      </div>
+                      <button onClick={confirmTransfer} className="w-full bg-[#0018A8] text-white py-6 rounded-3xl font-black text-sm mb-4 active:scale-[0.98] transition-all">SIGN & EXECUTE</button>
+                      <button onClick={() => setTransferStep('input')} className="text-slate-400 font-bold text-[10px] uppercase tracking-widest">Discard Transaction</button>
+                    </div>
+                  </div>
+                )}
+
+                {transferStep === 'success' && (
+                  <div className="space-y-8 animate-in zoom-in text-center pb-20">
+                    <div className="w-20 h-20 bg-emerald-500 rounded-full flex items-center justify-center mx-auto text-white shadow-2xl border-4 border-white"><CheckCircle2 size={40}/></div>
+                    <h2 className="text-3xl font-black tracking-tighter text-slate-900">Capital Moved</h2>
+                    
+                    {/* Official Receipt UI */}
+                    <div className="bg-white p-8 rounded-[2.5rem] border-2 border-slate-100 shadow-2xl space-y-6 text-left">
+                      <div className="flex justify-between items-start pb-6 border-b border-dashed border-slate-200">
+                        <div className="flex items-center gap-2">
+                          <div className="w-6 h-6 bg-[#0018A8] rounded flex items-center justify-center">
+                             <div className="w-3 h-3 border-2 border-white rotate-45"></div>
+                          </div>
+                          <span className="text-[10px] font-black text-[#0018A8]">OFFICIAL ADVICE</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="block text-[8px] font-black text-slate-400 uppercase">REFERENCE</span>
+                          <span className="block text-[10px] font-black text-slate-800 uppercase tracking-tighter">{formData.txRef}</span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-y-4">
+                        <div>
+                          <span className="block text-[8px] font-bold text-slate-400 uppercase">Recipient</span>
+                          <span className="text-[10px] font-black text-slate-800 uppercase">{formData.recipient}</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="block text-[8px] font-bold text-slate-400 uppercase">Bank</span>
+                          <span className="text-[10px] font-black text-slate-800 uppercase">{formData.bank}</span>
+                        </div>
+                        <div>
+                          <span className="block text-[8px] font-bold text-slate-400 uppercase">Branch</span>
+                          <span className="text-[10px] font-black text-slate-800">{formData.branch}</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="block text-[8px] font-bold text-slate-400 uppercase">Execution</span>
+                          <span className="text-[10px] font-black text-emerald-600 uppercase">Confirmed</span>
+                        </div>
+                      </div>
+                      <div className="pt-6 border-t border-dashed border-slate-200 flex justify-between items-baseline">
+                        <span className="text-[10px] font-black text-slate-400 uppercase">Amount Settle</span>
+                        <span className="text-3xl font-black text-[#0018A8]">€{parseFloat(formData.amount).toLocaleString('de-DE', { minimumFractionDigits: 2 })}</span>
+                      </div>
+                      <div className="flex gap-2">
+                        <button onClick={() => notify("Digital Advice downloaded.", "success")} className="flex-1 bg-[#0018A8] text-white py-4 rounded-2xl text-[9px] font-black uppercase flex items-center justify-center gap-2">
+                          <Download size={14} /> Download PDF
+                        </button>
+                        <button onClick={() => window.print()} className="bg-slate-100 text-slate-500 p-4 rounded-2xl"><Printer size={16} /></button>
+                      </div>
+                    </div>
+
+                    <button onClick={() => setActiveTab('dashboard')} className="w-full bg-slate-900 text-white py-6 rounded-[2.5rem] font-black text-sm active:scale-[0.98]">BACK TO OVERVIEW</button>
+                  </div>
+                )}
+
+                {transferStep === 'blocked' && (
+                  <div className="bg-white p-12 rounded-[3.5rem] shadow-2xl text-center animate-in slide-in-from-bottom-20 border border-slate-100">
+                    <div className="w-20 h-20 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto mb-8"><Lock size={36}/></div>
+                    <h2 className="text-3xl font-black mb-4 tracking-tighter text-slate-900">Security Hold</h2>
+                    <p className="text-[11px] text-slate-400 font-bold leading-relaxed mb-10">Verification required: This transaction exceeds your automated settlement ceiling. To maintain account security, a manual review by a Priority Advisor is now mandatory.</p>
+                    <button onClick={() => setActiveTab('services')} className="w-full bg-[#0018A8] text-white py-6 rounded-[2.5rem] font-black text-sm active:scale-[0.98]">OPEN SECURE CHAT</button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'services' && (
+              <div className="h-[70vh] flex flex-col animate-in fade-in pb-10">
+                <div className="flex justify-between items-center mb-6 px-2">
+                  <h2 className="text-3xl font-light tracking-tighter text-slate-900">Concierge</h2>
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse"></span>
+                    <span className="text-[8px] font-black text-slate-400 uppercase">Secured Link</span>
+                  </div>
+                </div>
+                <div className="flex-1 bg-white rounded-[3.5rem] shadow-2xl border border-white flex flex-col overflow-hidden">
+                  <div className="flex-1 overflow-y-auto p-7 space-y-5">
+                    {messages.map(m => (
+                      <div key={m.id} className={`flex ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
+                        <div className={`max-w-[85%] p-5 rounded-3xl text-[11px] font-bold shadow-sm ${m.sender === 'user' ? 'bg-[#0018A8] text-white rounded-br-none' : 'bg-slate-50 text-slate-800 border border-slate-100 rounded-bl-none'}`}>
+                          {m.text}
+                        </div>
+                      </div>
+                    ))}
+                    <div ref={chatEndRef} />
+                  </div>
+                  <div className="p-4 bg-slate-50/50 backdrop-blur-md flex gap-2 border-t border-slate-100">
+                    <input 
+                      value={chatInput} 
+                      onChange={e => setChatInput(e.target.value)} 
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && chatInput) {
+                          setMessages([...messages, { id: Date.now(), text: chatInput, sender: 'user' }]);
+                          setChatInput('');
+                          setTimeout(() => setMessages(prev => [...prev, { id: Date.now()+1, text: "Your message has been received by the Priority Wealth Desk. An advisor will review your account status shortly.", sender: 'system' }]), 1200);
+                        }
+                      }}
+                      placeholder="Type secure message..." 
+                      className="flex-1 bg-white rounded-2xl px-5 text-[11px] font-bold outline-none border border-slate-200 focus:border-[#0018A8] transition-colors" 
+                    />
+                    <button onClick={() => {
+                       if (!chatInput) return;
+                       setMessages([...messages, { id: Date.now(), text: chatInput, sender: 'user' }]);
+                       setChatInput('');
+                       setTimeout(() => setMessages(prev => [...prev, { id: Date.now()+1, text: "A Priority Advisor is currently reviewing the flagged transaction. Please remain online.", sender: 'system' }]), 1000);
+                    }} className="bg-[#0018A8] text-white p-4 rounded-2xl hover:scale-105 active:scale-95 transition-all"><Send size={18}/></button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
+
+          {/* MASTER NAVIGATION */}
+          <nav className="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur-2xl px-10 py-10 flex justify-between items-center rounded-t-[4.5rem] shadow-[0_-20px_50px_rgba(0,0,0,0.05)] z-[2000] border-t border-slate-50">
+            {[
+              { id: 'dashboard', icon: LayoutDashboard, label: 'WEALTH' },
+              { id: 'transfer', icon: Globe, label: 'SETTLE' },
+              { id: 'services', icon: MessageCircle, label: 'SUPPORT' },
+            ].map(tab => (
+              <button 
+                key={tab.id} 
+                onClick={() => { 
+                  setActiveTab(tab.id); 
+                  if(tab.id === 'transfer' && (transfersCount >= 1 || isLocked)) setTransferStep('blocked'); 
+                  else if(tab.id === 'transfer') setTransferStep('input'); 
+                }} 
+                className={`flex flex-col items-center gap-2 transition-all duration-300 ${activeTab === tab.id ? 'text-[#0018A8] scale-110' : 'text-slate-300 hover:text-slate-400'}`}
+              >
+                <tab.icon size={24} strokeWidth={activeTab === tab.id ? 2.5 : 2}/>
+                <span className={`text-[8px] font-black uppercase tracking-widest transition-opacity ${activeTab === tab.id ? 'opacity-100' : 'opacity-0 h-0 overflow-hidden'}`}>{tab.label}</span>
+              </button>
+            ))}
+          </nav>
+        </>
+      )}
+    </div>
+  );
+};
+
+export default App;
